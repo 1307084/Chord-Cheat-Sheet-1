@@ -1,0 +1,1113 @@
+<!doctype html>
+<!--
+  Chord Cheat Sheet 单文件应用
+
+  和弦性质维护对象：
+    CHORD_TYPES
+    每个和弦性质使用 intervals 半音偏移数组定义，禁止手写死组成音。
+
+  核心计算函数签名：
+    buildChord(input: string | { root: string, type: string }, options?: { voicing?: number })
+    示例：buildChord("Cmaj7") / buildChord("Bb m7") / buildChord({ root: "C", type: "maj7" })
+    输出：{ name, root, type, typeInfo, notes, noteClasses, voicings, activeVoicing }
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chord Cheat Sheet</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0d12;
+      --panel: #121821;
+      --panel-2: #182130;
+      --panel-3: #0f151d;
+      --ink: #f2f7fb;
+      --muted: #9aa8bb;
+      --line: #2b3545;
+      --line-strong: #516176;
+      --root: #f6c85f;
+      --tone: #52d7ff;
+      --accent: #74f2ce;
+      --danger: #ff6685;
+      --shadow: 0 24px 70px rgba(0, 0, 0, .34);
+      --radius: 8px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+    }
+
+    body {
+      background:
+        linear-gradient(135deg, rgba(116, 242, 206, .09), transparent 30rem),
+        linear-gradient(180deg, #0b0f15 0%, #0a0d12 100%);
+    }
+
+    button,
+    input {
+      font: inherit;
+    }
+
+    button {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 14px;
+      min-height: 100vh;
+      padding: 14px;
+    }
+
+    .topbar,
+    .catalog,
+    .stage {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: rgba(18, 24, 33, .95);
+      box-shadow: var(--shadow);
+    }
+
+    .topbar {
+      display: grid;
+      grid-template-columns: minmax(170px, 230px) 1fr minmax(210px, 340px);
+      gap: 14px;
+      align-items: center;
+      padding: 14px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: 0;
+    }
+
+    .brand p {
+      margin: 5px 0 0;
+      color: var(--muted);
+      font-size: .9rem;
+    }
+
+    .root-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(42px, 1fr));
+      gap: 8px;
+    }
+
+    .root-btn,
+    .type-btn,
+    .voice-btn,
+    .search-item {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      color: var(--ink);
+      background: var(--panel-2);
+      cursor: pointer;
+      transition: background .15s ease, border-color .15s ease, color .15s ease, transform .15s ease;
+    }
+
+    .root-btn {
+      min-height: 44px;
+      font-weight: 850;
+    }
+
+    .root-btn:hover,
+    .type-btn:hover,
+    .voice-btn:hover,
+    .search-item:hover {
+      border-color: rgba(116, 242, 206, .65);
+    }
+
+    .root-btn.active,
+    .type-btn.active,
+    .voice-btn.active {
+      border-color: var(--accent);
+      background: rgba(116, 242, 206, .14);
+      color: var(--accent);
+    }
+
+    .search-wrap {
+      position: relative;
+    }
+
+    .search {
+      width: 100%;
+      height: 44px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 0 12px;
+      outline: none;
+      background: #090d13;
+      color: var(--ink);
+    }
+
+    .search:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(116, 242, 206, .14);
+    }
+
+    .search-results {
+      position: absolute;
+      z-index: 20;
+      top: calc(100% + 8px);
+      left: 0;
+      right: 0;
+      display: none;
+      max-height: 320px;
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #0d121a;
+      box-shadow: var(--shadow);
+    }
+
+    .search-results.open {
+      display: block;
+    }
+
+    .search-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      min-height: 44px;
+      border-width: 0 0 1px;
+      border-radius: 0;
+      padding: 8px 12px;
+      text-align: left;
+      background: transparent;
+    }
+
+    .search-item small {
+      flex: 0 0 auto;
+      color: var(--muted);
+    }
+
+    .main {
+      display: grid;
+      grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .catalog {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .catalog-head {
+      padding: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .catalog-head h2,
+    .board-title h2 {
+      margin: 0;
+      font-size: 1rem;
+      letter-spacing: 0;
+    }
+
+    .catalog-head p {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: .9rem;
+    }
+
+    .type-list {
+      overflow: auto;
+      padding: 10px;
+    }
+
+    .type-btn {
+      display: grid;
+      grid-template-columns: minmax(78px, auto) 1fr;
+      gap: 10px;
+      align-items: center;
+      width: 100%;
+      min-height: 50px;
+      margin-bottom: 8px;
+      padding: 9px 10px;
+      text-align: left;
+    }
+
+    .type-symbol {
+      font-size: .98rem;
+      font-weight: 850;
+    }
+
+    .type-label {
+      min-width: 0;
+      overflow: hidden;
+      color: var(--muted);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .stage {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .stage-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(8, 12, 18, .34);
+    }
+
+    .chord-name {
+      margin: 0;
+      font-size: clamp(2.4rem, 8vw, 6.4rem);
+      line-height: .9;
+      letter-spacing: 0;
+    }
+
+    .chord-meta {
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-size: .96rem;
+    }
+
+    .notes {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 9px;
+      min-width: 210px;
+      padding-top: 2px;
+    }
+
+    .note {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 54px;
+      height: 42px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel-3);
+      font-weight: 850;
+    }
+
+    .note.root {
+      border-color: rgba(246, 200, 95, .85);
+      color: var(--root);
+    }
+
+    .board-wrap {
+      min-height: 0;
+      overflow: auto;
+      padding: 18px 20px 8px;
+    }
+
+    .board-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 12px;
+    }
+
+    .voice-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+
+    .voice-btn {
+      min-height: 38px;
+      padding: 0 12px;
+      font-weight: 700;
+    }
+
+    .svg-shell {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, .03), transparent),
+        #090d13;
+    }
+
+    .fretboard-svg {
+      display: block;
+      width: 100%;
+      min-width: 900px;
+      height: auto;
+    }
+
+    .fret-line {
+      stroke: #79879a;
+      stroke-width: 2.2;
+    }
+
+    .nut-line {
+      stroke: #e7edf5;
+      stroke-width: 6;
+    }
+
+    .string-line {
+      stroke: #596679;
+      stroke-linecap: round;
+    }
+
+    .marker {
+      fill: rgba(255, 255, 255, .11);
+    }
+
+    .fret-label,
+    .string-label,
+    .mute-label {
+      fill: #aab6c7;
+      font-size: 14px;
+      font-weight: 700;
+      text-anchor: middle;
+      dominant-baseline: middle;
+    }
+
+    .tone-dot {
+      fill: var(--tone);
+      stroke: rgba(242, 247, 251, .92);
+      stroke-width: 2.4;
+      filter: drop-shadow(0 7px 12px rgba(82, 215, 255, .22));
+    }
+
+    .root-dot {
+      fill: var(--root);
+      stroke: #fff5d6;
+      stroke-width: 3.4;
+      filter: drop-shadow(0 7px 13px rgba(246, 200, 95, .22));
+    }
+
+    .dot-text {
+      fill: #081018;
+      font-size: 13px;
+      font-weight: 900;
+      text-anchor: middle;
+      dominant-baseline: middle;
+      pointer-events: none;
+    }
+
+    .open-ring {
+      fill: transparent;
+      stroke: var(--tone);
+      stroke-width: 3;
+    }
+
+    .open-ring.root-open {
+      stroke: var(--root);
+    }
+
+    .foot {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 14px;
+      align-items: center;
+      padding: 14px 20px 18px;
+      color: var(--muted);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      align-items: center;
+      font-size: .92rem;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sample {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--tone);
+    }
+
+    .sample.root-sample {
+      background: var(--root);
+      outline: 2px solid #fff5d6;
+    }
+
+    .voicing-text {
+      text-align: right;
+      font-size: .92rem;
+    }
+
+    .empty {
+      padding: 12px;
+      color: var(--danger);
+    }
+
+    @media (max-width: 1040px) {
+      .topbar {
+        grid-template-columns: 1fr;
+      }
+
+      .root-grid {
+        grid-template-columns: repeat(6, minmax(44px, 1fr));
+      }
+
+      .main {
+        grid-template-columns: 1fr;
+      }
+
+      .catalog {
+        max-height: 330px;
+      }
+
+      .type-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .type-btn {
+        margin: 0;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .app {
+        padding: 10px;
+      }
+
+      .topbar,
+      .stage-head,
+      .board-wrap,
+      .foot {
+        padding-left: 12px;
+        padding-right: 12px;
+      }
+
+      .root-grid {
+        grid-template-columns: repeat(4, minmax(54px, 1fr));
+      }
+
+      .stage-head {
+        flex-direction: column;
+      }
+
+      .notes {
+        justify-content: flex-start;
+        min-width: 0;
+      }
+
+      .board-title {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .voice-tabs {
+        justify-content: flex-start;
+      }
+
+      .type-list {
+        grid-template-columns: 1fr;
+      }
+
+      .foot {
+        grid-template-columns: 1fr;
+      }
+
+      .voicing-text {
+        text-align: left;
+      }
+
+      .fretboard-svg {
+        min-width: 760px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <section class="brand">
+        <h1>Chord Cheat Sheet</h1>
+        <p>12 平均律和弦速查</p>
+      </section>
+      <nav id="rootGrid" class="root-grid" aria-label="根音选择"></nav>
+      <section class="search-wrap">
+        <input id="search" class="search" type="search" placeholder="搜索：C7 / Cmaj7 / C m7 / Bbadd9" autocomplete="off" />
+        <div id="searchResults" class="search-results" role="listbox"></div>
+      </section>
+    </header>
+
+    <section class="main">
+      <aside class="catalog" aria-label="和弦类型目录">
+        <div class="catalog-head">
+          <h2 id="catalogTitle">C 和弦类型</h2>
+          <p>点击任意性质，指板立即刷新</p>
+        </div>
+        <nav id="typeList" class="type-list"></nav>
+      </aside>
+
+      <section class="stage" aria-live="polite">
+        <header class="stage-head">
+          <div>
+            <h2 id="chordName" class="chord-name">C</h2>
+            <p id="chordMeta" class="chord-meta"></p>
+          </div>
+          <div id="noteList" class="notes" aria-label="组成音"></div>
+        </header>
+
+        <section class="board-wrap">
+          <div class="board-title">
+            <h2>标准 6 弦吉他指板 · 0-15 品</h2>
+            <div id="voiceTabs" class="voice-tabs" aria-label="按法切换"></div>
+          </div>
+          <div class="svg-shell">
+            <svg id="fretboard" class="fretboard-svg" viewBox="0 0 1040 410" role="img" aria-label="吉他指板"></svg>
+          </div>
+        </section>
+
+        <footer class="foot">
+          <div class="legend">
+            <span class="legend-item"><span class="sample root-sample"></span>Root 根音</span>
+            <span class="legend-item"><span class="sample"></span>Chord Tone 组成音</span>
+            <span class="legend-item">调弦：E A D G B E</span>
+          </div>
+          <div id="voicingText" class="voicing-text"></div>
+        </footer>
+      </section>
+    </section>
+  </main>
+
+  <script>
+    const ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    const ROOT_ALIASES = {
+      "CB": "B", "DB": "C#", "EB": "D#", "FB": "E", "GB": "F#", "AB": "G#", "BB": "A#",
+      "B#": "C", "E#": "F"
+    };
+
+    const CHORD_TYPES = {
+      maj: { label: "Major", zh: "大三", symbol: "", intervals: [0, 4, 7], aliases: ["major", "M", "大三"] },
+      m: { label: "Minor", zh: "小三", symbol: "m", intervals: [0, 3, 7], aliases: ["minor", "min", "-", "小三"] },
+      dim: { label: "Diminished", zh: "减三", symbol: "dim", intervals: [0, 3, 6], aliases: ["diminished", "o", "°"] },
+      aug: { label: "Augmented", zh: "增三", symbol: "aug", intervals: [0, 4, 8], aliases: ["augmented", "+", "#5"] },
+      sus2: { label: "Suspended 2nd", zh: "挂二", symbol: "sus2", intervals: [0, 2, 7], aliases: [] },
+      sus4: { label: "Suspended 4th", zh: "挂四", symbol: "sus4", intervals: [0, 5, 7], aliases: ["sus"] },
+      add9: { label: "Add9", zh: "加九", symbol: "add9", intervals: [0, 4, 7, 14], aliases: ["add2"] },
+      "6": { label: "Sixth", zh: "六", symbol: "6", intervals: [0, 4, 7, 9], aliases: [] },
+      m6: { label: "Minor Sixth", zh: "小六", symbol: "m6", intervals: [0, 3, 7, 9], aliases: ["min6"] },
+      "7": { label: "Dominant 7", zh: "属七", symbol: "7", intervals: [0, 4, 7, 10], aliases: ["dom7"] },
+      maj7: { label: "Major 7", zh: "大七", symbol: "maj7", intervals: [0, 4, 7, 11], aliases: ["M7", "ma7", "Δ7"] },
+      m7: { label: "Minor 7", zh: "小七", symbol: "m7", intervals: [0, 3, 7, 10], aliases: ["min7", "-7"] },
+      mMaj7: { label: "Minor Major 7", zh: "小大七", symbol: "mMaj7", intervals: [0, 3, 7, 11], aliases: ["mM7", "mmaj7", "minmaj7"] },
+      m7b5: { label: "Half Diminished", zh: "半减七", symbol: "m7b5", intervals: [0, 3, 6, 10], aliases: ["ø7", "halfDim7"] },
+      dim7: { label: "Diminished 7", zh: "减七", symbol: "dim7", intervals: [0, 3, 6, 9], aliases: ["o7", "°7"] },
+      aug7: { label: "Augmented 7", zh: "增属七", symbol: "aug7", intervals: [0, 4, 8, 10], aliases: ["7#5", "+7"] },
+      maj7b5: { label: "Major 7 Flat 5", zh: "大七降五", symbol: "maj7b5", intervals: [0, 4, 6, 11], aliases: ["M7b5"] },
+      maj7s5: { label: "Major 7 Sharp 5", zh: "大七升五", symbol: "maj7#5", intervals: [0, 4, 8, 11], aliases: ["M7#5", "maj7+5"] },
+      "9": { label: "9th", zh: "九", symbol: "9", intervals: [0, 4, 7, 10, 14], aliases: [] },
+      maj9: { label: "Major 9", zh: "大九", symbol: "maj9", intervals: [0, 4, 7, 11, 14], aliases: ["M9"] },
+      m9: { label: "Minor 9", zh: "小九", symbol: "m9", intervals: [0, 3, 7, 10, 14], aliases: ["min9"] },
+      "7b9": { label: "7 Flat 9", zh: "属七降九", symbol: "7b9", intervals: [0, 4, 7, 10, 13], aliases: [] },
+      "7s9": { label: "7 Sharp 9", zh: "属七升九", symbol: "7#9", intervals: [0, 4, 7, 10, 15], aliases: ["7+9"] },
+      "11": { label: "11th", zh: "十一", symbol: "11", intervals: [0, 4, 7, 10, 14, 17], aliases: [] },
+      maj11: { label: "Major 11", zh: "大十一", symbol: "maj11", intervals: [0, 4, 7, 11, 14, 17], aliases: ["M11"] },
+      m11: { label: "Minor 11", zh: "小十一", symbol: "m11", intervals: [0, 3, 7, 10, 14, 17], aliases: ["min11"] },
+      "7s11": { label: "7 Sharp 11", zh: "属七升十一", symbol: "7#11", intervals: [0, 4, 7, 10, 14, 18], aliases: ["7+11"] },
+      "13": { label: "13th", zh: "十三", symbol: "13", intervals: [0, 4, 7, 10, 14, 21], aliases: [] },
+      maj13: { label: "Major 13", zh: "大十三", symbol: "maj13", intervals: [0, 4, 7, 11, 14, 21], aliases: ["M13"] },
+      m13: { label: "Minor 13", zh: "小十三", symbol: "m13", intervals: [0, 3, 7, 10, 14, 21], aliases: ["min13"] },
+      "6/9": { label: "Six Nine", zh: "六九", symbol: "6/9", intervals: [0, 4, 7, 9, 14], aliases: ["69"] },
+      m69: { label: "Minor Six Nine", zh: "小六九", symbol: "m6/9", intervals: [0, 3, 7, 9, 14], aliases: ["m6/9", "m69"] },
+      "7b5": { label: "7 Flat 5", zh: "属七降五", symbol: "7b5", intervals: [0, 4, 6, 10], aliases: [] },
+      "7s5": { label: "7 Sharp 5", zh: "属七升五", symbol: "7#5", intervals: [0, 4, 8, 10], aliases: ["7+5"] },
+      "7b13": { label: "7 Flat 13", zh: "属七降十三", symbol: "7b13", intervals: [0, 4, 7, 10, 20], aliases: [] },
+      "7alt": { label: "Altered Dominant", zh: "变化属七", symbol: "7alt", intervals: [0, 4, 10, 13, 15, 18, 20], aliases: ["alt"] }
+    };
+
+    const STRINGS_LOW_TO_HIGH = [
+      { label: "E", pitch: 4, displayIndex: 5 },
+      { label: "A", pitch: 9, displayIndex: 4 },
+      { label: "D", pitch: 2, displayIndex: 3 },
+      { label: "G", pitch: 7, displayIndex: 2 },
+      { label: "B", pitch: 11, displayIndex: 1 },
+      { label: "E", pitch: 4, displayIndex: 0 }
+    ];
+    const STRINGS_DISPLAY = ["E", "B", "G", "D", "A", "E"];
+    const MAX_FRET = 15;
+    const VOICING_PROFILES = [
+      { name: "开放", caption: "Open / 0-4 品", min: 0, max: 4, target: 1.8, allowOpen: true },
+      { name: "第五把位", caption: "5th Position / 3-8 品", min: 3, max: 8, target: 5.4, allowOpen: false },
+      { name: "第七把位", caption: "7th Position / 7-12 品", min: 7, max: 12, target: 8.8, allowOpen: false }
+    ];
+
+    const state = { root: "C", type: "maj", voicing: 0 };
+    const els = {
+      rootGrid: document.getElementById("rootGrid"),
+      typeList: document.getElementById("typeList"),
+      catalogTitle: document.getElementById("catalogTitle"),
+      chordName: document.getElementById("chordName"),
+      chordMeta: document.getElementById("chordMeta"),
+      noteList: document.getElementById("noteList"),
+      voiceTabs: document.getElementById("voiceTabs"),
+      fretboard: document.getElementById("fretboard"),
+      voicingText: document.getElementById("voicingText"),
+      search: document.getElementById("search"),
+      searchResults: document.getElementById("searchResults")
+    };
+
+    function normalizeRoot(value) {
+      const raw = String(value || "").trim().replace(/♭/g, "b").replace(/♯/g, "#");
+      if (!raw) return null;
+      const note = raw[0].toUpperCase() + raw.slice(1);
+      if (ROOTS.includes(note)) return note;
+      return ROOT_ALIASES[note.toUpperCase()] || null;
+    }
+
+    function normalizeTypeText(value) {
+      return String(value || "")
+        .trim()
+        .replace(/♭/g, "b")
+        .replace(/♯/g, "#")
+        .replace(/Δ/g, "maj")
+        .replace(/°/g, "dim")
+        .replace(/ø/g, "m7b5")
+        .replace(/\s+/g, "")
+        .toLowerCase();
+    }
+
+    function buildTypeLookup() {
+      const map = new Map();
+      Object.entries(CHORD_TYPES).forEach(([key, type]) => {
+        [key, type.symbol, type.label, type.zh, ...(type.aliases || [])].forEach(alias => {
+          const normalized = normalizeTypeText(alias);
+          if (normalized && !map.has(normalized)) map.set(normalized, key);
+        });
+      });
+      map.set("", "maj");
+      map.set("major", "maj");
+      return map;
+    }
+
+    const TYPE_LOOKUP = buildTypeLookup();
+
+    function resolveType(value) {
+      const normalized = normalizeTypeText(value);
+      return TYPE_LOOKUP.get(normalized) || null;
+    }
+
+    function parseChordInput(input) {
+      const raw = String(input || "").trim();
+      const match = raw.match(/^([A-Ga-g])\s*([#b♯♭]?)(.*)$/);
+      if (!match) return null;
+      const root = normalizeRoot(match[1] + match[2]);
+      const type = resolveType(match[3]);
+      if (!root || !type) return null;
+      return { root, type };
+    }
+
+    function pitchName(pitch) {
+      return ROOTS[((pitch % 12) + 12) % 12];
+    }
+
+    function rootPitch(root) {
+      return ROOTS.indexOf(normalizeRoot(root));
+    }
+
+    function chordName(root, typeKey) {
+      return root + CHORD_TYPES[typeKey].symbol;
+    }
+
+    function uniqueNoteClasses(intervals, basePitch) {
+      return [...new Set(intervals.map(interval => (basePitch + interval) % 12))];
+    }
+
+    function fretPitch(stringPitch, fret) {
+      return (stringPitch + fret) % 12;
+    }
+
+    function candidateFretsForString(string, noteClasses, profile) {
+      const candidates = [];
+      for (let fret = 0; fret <= MAX_FRET; fret += 1) {
+        if (fret === 0 && !profile.allowOpen) continue;
+        if (fret > 0 && (fret < profile.min || fret > profile.max)) continue;
+        const pitch = fretPitch(string.pitch, fret);
+        if (noteClasses.includes(pitch)) {
+          candidates.push({
+            fret,
+            pitch,
+            note: pitchName(pitch),
+            displayIndex: string.displayIndex,
+            stringLabel: string.label
+          });
+        }
+      }
+      return candidates;
+    }
+
+    function chooseVoicing(noteClasses, basePitch, profile) {
+      const perString = STRINGS_LOW_TO_HIGH.map(string => candidateFretsForString(string, noteClasses, profile));
+      const chosen = perString.map((candidates, stringIndex) => {
+        if (!candidates.length) return null;
+        return candidates
+          .map(candidate => {
+            let score = Math.abs(candidate.fret - profile.target);
+            if (candidate.fret === 0) score -= .8;
+            if (candidate.pitch === basePitch) score -= stringIndex < 3 ? 2.1 : .9;
+            return { ...candidate, stringIndexLow: stringIndex, score };
+          })
+          .sort((a, b) => a.score - b.score || a.fret - b.fret)[0];
+      });
+
+      ensureRoot(chosen, perString, basePitch, profile);
+      ensureChordCoverage(chosen, perString, noteClasses, profile);
+
+      const used = chosen.filter(Boolean);
+      const fretted = used.filter(pos => pos.fret > 0).map(pos => pos.fret);
+      return {
+        ...profile,
+        positions: used,
+        muted: chosen.map((pos, index) => pos ? null : STRINGS_LOW_TO_HIGH[index].displayIndex).filter(index => index !== null),
+        minUsedFret: fretted.length ? Math.min(...fretted) : 0,
+        maxUsedFret: fretted.length ? Math.max(...fretted) : 0
+      };
+    }
+
+    function ensureRoot(chosen, perString, basePitch, profile) {
+      if (chosen.some(pos => pos && pos.pitch === basePitch)) return;
+      let best = null;
+      perString.forEach((candidates, stringIndex) => {
+        candidates.filter(candidate => candidate.pitch === basePitch).forEach(candidate => {
+          const score = Math.abs(candidate.fret - profile.target) - (stringIndex < 3 ? 2 : 0);
+          if (!best || score < best.score) best = { ...candidate, stringIndexLow: stringIndex, score };
+        });
+      });
+      if (best) chosen[best.stringIndexLow] = best;
+    }
+
+    function ensureChordCoverage(chosen, perString, noteClasses, profile) {
+      const present = new Set(chosen.filter(Boolean).map(pos => pos.pitch));
+      noteClasses.forEach(noteClass => {
+        if (present.has(noteClass)) return;
+        let best = null;
+        perString.forEach((candidates, stringIndex) => {
+          candidates.filter(candidate => candidate.pitch === noteClass).forEach(candidate => {
+            const current = chosen[stringIndex];
+            const replacementCost = current ? 1.2 : 0;
+            const score = Math.abs(candidate.fret - profile.target) + replacementCost;
+            if (!best || score < best.score) best = { ...candidate, stringIndexLow: stringIndex, score };
+          });
+        });
+        if (best) {
+          chosen[best.stringIndexLow] = best;
+          present.add(noteClass);
+        }
+      });
+    }
+
+    function buildVoicings(noteClasses, basePitch) {
+      return VOICING_PROFILES.map(profile => chooseVoicing(noteClasses, basePitch, profile));
+    }
+
+    function buildChord(input, options = {}) {
+      const parsed = typeof input === "string" ? parseChordInput(input) : input;
+      if (!parsed) return null;
+      const root = normalizeRoot(parsed.root);
+      const type = CHORD_TYPES[parsed.type] ? parsed.type : "maj";
+      const typeInfo = CHORD_TYPES[type];
+      const basePitch = rootPitch(root);
+      const noteClasses = uniqueNoteClasses(typeInfo.intervals, basePitch);
+      const notes = noteClasses.map(pitchName);
+      const voicings = buildVoicings(noteClasses, basePitch);
+      const activeIndex = Number.isInteger(options.voicing) ? options.voicing : state.voicing;
+      return {
+        name: chordName(root, type),
+        root,
+        type,
+        typeInfo,
+        notes,
+        noteClasses,
+        voicings,
+        activeVoicing: voicings[Math.max(0, Math.min(activeIndex, voicings.length - 1))]
+      };
+    }
+
+    function allChordItems() {
+      return ROOTS.flatMap(root => Object.keys(CHORD_TYPES).map(type => {
+        const chord = buildChord({ root, type });
+        return {
+          root,
+          type,
+          name: chord.name,
+          label: `${CHORD_TYPES[type].zh} / ${CHORD_TYPES[type].label}`,
+          notes: chord.notes.join(" ")
+        };
+      }));
+    }
+
+    function setChord(root, type, voicing = state.voicing) {
+      state.root = normalizeRoot(root) || "C";
+      state.type = CHORD_TYPES[type] ? type : "maj";
+      state.voicing = Math.max(0, Math.min(voicing, VOICING_PROFILES.length - 1));
+      render();
+    }
+
+    function renderRootButtons() {
+      els.rootGrid.innerHTML = "";
+      ROOTS.forEach(root => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "root-btn" + (root === state.root ? " active" : "");
+        button.textContent = root;
+        button.addEventListener("click", () => setChord(root, state.type, state.voicing));
+        els.rootGrid.appendChild(button);
+      });
+    }
+
+    function renderTypeList() {
+      els.catalogTitle.textContent = `${state.root} 和弦类型`;
+      els.typeList.innerHTML = "";
+      Object.entries(CHORD_TYPES).forEach(([key, type]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "type-btn" + (key === state.type ? " active" : "");
+        button.innerHTML = `<span class="type-symbol">${state.root}${type.symbol}</span><span class="type-label">${type.zh} · ${type.label}</span>`;
+        button.addEventListener("click", () => setChord(state.root, key, state.voicing));
+        els.typeList.appendChild(button);
+      });
+    }
+
+    function renderNotes(chord) {
+      els.noteList.innerHTML = "";
+      chord.notes.forEach(note => {
+        const pill = document.createElement("span");
+        pill.className = "note" + (note === chord.root ? " root" : "");
+        pill.textContent = note;
+        els.noteList.appendChild(pill);
+      });
+    }
+
+    function renderVoiceTabs(chord) {
+      els.voiceTabs.innerHTML = "";
+      chord.voicings.forEach((voicing, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "voice-btn" + (index === state.voicing ? " active" : "");
+        button.textContent = voicing.name;
+        button.addEventListener("click", () => {
+          state.voicing = index;
+          render();
+        });
+        els.voiceTabs.appendChild(button);
+      });
+    }
+
+    function svgEl(tag, attrs = {}) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
+      return el;
+    }
+
+    function renderFretboard(chord) {
+      const svg = els.fretboard;
+      svg.innerHTML = "";
+
+      const board = { x: 82, y: 84, width: 870, height: 228 };
+      const fretGap = board.width / MAX_FRET;
+      const stringGap = board.height / 5;
+      const active = chord.activeVoicing;
+
+      svg.appendChild(svgEl("rect", {
+        x: board.x,
+        y: board.y - 18,
+        width: board.width,
+        height: board.height + 36,
+        rx: 8,
+        fill: "#111823"
+      }));
+
+      [3, 5, 7, 9, 12, 15].forEach(fret => {
+        const cx = board.x + (fret - .5) * fretGap;
+        const cy = board.y + board.height / 2;
+        const markerCount = fret === 12 ? 2 : 1;
+        if (markerCount === 1) {
+          svg.appendChild(svgEl("circle", { class: "marker", cx, cy, r: 8 }));
+        } else {
+          svg.appendChild(svgEl("circle", { class: "marker", cx, cy: cy - 32, r: 8 }));
+          svg.appendChild(svgEl("circle", { class: "marker", cx, cy: cy + 32, r: 8 }));
+        }
+      });
+
+      for (let fret = 0; fret <= MAX_FRET; fret += 1) {
+        const x = board.x + fret * fretGap;
+        svg.appendChild(svgEl("line", {
+          class: fret === 0 ? "nut-line" : "fret-line",
+          x1: x,
+          y1: board.y - 18,
+          x2: x,
+          y2: board.y + board.height + 18
+        }));
+        const label = svgEl("text", { class: "fret-label", x: fret === 0 ? x - 28 : x - fretGap / 2, y: 48 });
+        label.textContent = fret === 0 ? "0" : String(fret);
+        svg.appendChild(label);
+      }
+
+      STRINGS_DISPLAY.forEach((label, index) => {
+        const y = board.y + index * stringGap;
+        svg.appendChild(svgEl("line", {
+          class: "string-line",
+          x1: board.x,
+          y1: y,
+          x2: board.x + board.width,
+          y2: y,
+          "stroke-width": 1.8 + (5 - index) * .45
+        }));
+        const text = svgEl("text", { class: "string-label", x: 42, y });
+        text.textContent = label;
+        svg.appendChild(text);
+      });
+
+      active.muted.forEach(displayIndex => {
+        const text = svgEl("text", { class: "mute-label", x: 64, y: board.y + displayIndex * stringGap });
+        text.textContent = "×";
+        svg.appendChild(text);
+      });
+
+      active.positions.forEach(position => {
+        const isRoot = position.pitch === rootPitch(chord.root);
+        const x = position.fret === 0 ? board.x - 28 : board.x + (position.fret - .5) * fretGap;
+        const y = board.y + position.displayIndex * stringGap;
+
+        if (position.fret === 0) {
+          svg.appendChild(svgEl("circle", {
+            class: "open-ring" + (isRoot ? " root-open" : ""),
+            cx: x,
+            cy: y,
+            r: 14
+          }));
+        } else {
+          svg.appendChild(svgEl("circle", {
+            class: isRoot ? "root-dot" : "tone-dot",
+            cx: x,
+            cy: y,
+            r: 18
+          }));
+        }
+
+        const label = svgEl("text", { class: "dot-text", x, y: y + .5 });
+        label.textContent = position.note;
+        svg.appendChild(label);
+      });
+    }
+
+    function renderSearchResults(query) {
+      const clean = query.trim();
+      els.searchResults.innerHTML = "";
+      if (!clean) {
+        els.searchResults.classList.remove("open");
+        return;
+      }
+
+      const normalized = clean.toLowerCase().replace(/\s+/g, "");
+      const direct = parseChordInput(clean);
+      const items = allChordItems()
+        .filter(item => {
+          const haystack = `${item.name} ${item.label} ${item.notes}`.toLowerCase().replace(/\s+/g, "");
+          return haystack.includes(normalized);
+        })
+        .slice(0, 18);
+
+      if (direct && !items.some(item => item.root === direct.root && item.type === direct.type)) {
+        const chord = buildChord(direct);
+        items.unshift({
+          root: direct.root,
+          type: direct.type,
+          name: chord.name,
+          label: `${CHORD_TYPES[direct.type].zh} / ${CHORD_TYPES[direct.type].label}`,
+          notes: chord.notes.join(" ")
+        });
+      }
+
+      if (!items.length) {
+        const div = document.createElement("div");
+        div.className = "empty";
+        div.textContent = "没有匹配的和弦";
+        els.searchResults.appendChild(div);
+        els.searchResults.classList.add("open");
+        return;
+      }
+
+      items.forEach(item => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "search-item";
+        button.innerHTML = `<strong>${item.name}</strong><small>${item.notes}</small>`;
+        button.addEventListener("click", () => {
+          els.search.value = item.name;
+          els.searchResults.classList.remove("open");
+          setChord(item.root, item.type, state.voicing);
+        });
+        els.searchResults.appendChild(button);
+      });
+      els.searchResults.classList.add("open");
+    }
+
+    function render() {
+      const chord = buildChord({ root: state.root, type: state.type }, { voicing: state.voicing });
+      renderRootButtons();
+      renderTypeList();
+      renderNotes(chord);
+      renderVoiceTabs(chord);
+      renderFretboard(chord);
+      els.chordName.textContent = chord.name;
+      els.chordMeta.textContent = `${chord.typeInfo.zh} · ${chord.typeInfo.label} · intervals [${chord.typeInfo.intervals.join(", ")}]`;
+      els.voicingText.textContent = `${chord.activeVoicing.caption} · frets ${chord.activeVoicing.minUsedFret}-${chord.activeVoicing.maxUsedFret}`;
+    }
+
+    els.search.addEventListener("input", event => renderSearchResults(event.target.value));
+    els.search.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        const parsed = parseChordInput(els.search.value);
+        if (parsed) {
+          event.preventDefault();
+          els.searchResults.classList.remove("open");
+          setChord(parsed.root, parsed.type, state.voicing);
+        }
+      }
+      if (event.key === "Escape") els.searchResults.classList.remove("open");
+    });
+    document.addEventListener("click", event => {
+      if (!event.target.closest(".search-wrap")) els.searchResults.classList.remove("open");
+    });
+
+    window.ChordCheatSheet = {
+      CHORD_TYPES,
+      ROOTS,
+      buildChord,
+      parseChordInput
+    };
+
+    render();
+  </script>
+</body>
+</html>
